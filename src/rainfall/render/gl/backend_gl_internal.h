@@ -24,6 +24,8 @@ int  efbIsCtfDest(const void* destPtr);
 
 gpu::Handle efbGetOrCreate(const void* destPtr, u16 w, u16 h, u8 isDepth);
 void efbComputeCap(u8 isDepth, u16 w, u16 h, u16* outW, u16* outH);
+// The texture behind an EFB copy and its real (upscaled) size, for CPU readback; 0 if none.
+unsigned int efbTextureForReadback(const void* destPtr, u16 w, u16 h, u16* texW, u16* texH);
 void textureFlushUploads();
 
 void resetPersistentVertices(void* state);

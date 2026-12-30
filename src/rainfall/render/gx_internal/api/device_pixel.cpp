@@ -175,8 +175,15 @@ void Device::GXCopyTex(void* dest, GXBool clear) {
     cmd.kind = efb::kCopyKindTexture;
 }
 
-void Device::EfbColorSnapshot(u8 kind) {
-    if (!m_gpuFrameData || !rainfall::render::supportsDepthAwareRefraction()) return;
+void Device::RequestEfbReadback(const void* dest, u16 width, u16 height) {
+    if (!m_gpuFrameData || !dest || width == 0 || height == 0) return;
+    m_gpuFrameData->readbackDest = dest;
+    m_gpuFrameData->readbackW = width;
+    m_gpuFrameData->readbackH = height;
+}
+
+void Device::EfbColorSnapshot(u8 kind, bool force) {
+    if (!m_gpuFrameData || (!force && !rainfall::render::supportsDepthAwareRefraction())) return;
     if (m_gpuFrameData->efbCopyCount >= gpu::kMaxEfbCopies) {
         g_rfOverflowStats.efbCopyArrayFull++;
         return;

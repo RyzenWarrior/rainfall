@@ -1554,6 +1554,15 @@ static gpu::Handle efbLookupEx(const void* destPtr, u16 w, u16 h, int* outIsColo
 static gpu::Handle efbLookup(const void* destPtr, u16 w, u16 h) {
     return rainfall::gl::efbLookupEx(destPtr, w, h, nullptr);
 }
+
+unsigned int efbTextureForReadback(const void* destPtr, u16 w, u16 h, u16* texW, u16* texH) {
+    std::lock_guard<std::recursive_mutex> tableLock(s_efbTableMutex);
+    efbTableEnsureInit();
+    *texW = 0;
+    *texH = 0;
+    rainfall::efb::destTableGetTextureSize(&s_efbTable, destPtr, texW, texH);
+    return (unsigned int)rainfall::efb::destTableLookupEx(&s_efbTable, destPtr, w, h, nullptr);
+}
 } // namespace rainfall::gl
 
 

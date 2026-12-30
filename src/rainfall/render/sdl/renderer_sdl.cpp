@@ -46,6 +46,7 @@ bool textureHasDeferredMacOSWork();
 #include <atomic>
 #include <chrono>
 #include <vector>
+#include <utility>
 #include <new>
 #if defined(__APPLE__)
 #include <pthread/qos.h>
@@ -631,6 +632,15 @@ static SDL_GPUFence* s_screenshotFence = nullptr;
 static rainfall::ScreenshotCallback s_screenshotCallback = nullptr;
 static void* s_screenshotUser = nullptr;
 static std::mutex s_screenshotMutex;
+
+// EFB copy readback (rainfall::render::requestEfbCopyReadback): one in flight at a time, queued
+// after the frame that made the copy and delivered from rendererBeginFrame once its fence passes.
+static SDL_GPUTransferBuffer* s_readbackBuffer = nullptr;
+static Uint32 s_readbackBufferSize = 0;
+static Uint32 s_readbackWidth = 0;
+static Uint32 s_readbackHeight = 0;
+static SDL_GPUFence* s_readbackFence = nullptr;
+static std::mutex s_readbackMutex;
 
 static rainfall::gpu::FrameTripleBuffer s_frameQueue = {};
 static bool s_pipelinesReady = false;
@@ -1254,6 +1264,89 @@ SDL_GPUBuffer* resolveVertexBufferHandle(u64 vertexBufferHandle,
     return nullptr;
 }
 
+static void queueEfbReadback(const gpu::FrameData* frameData) {
+    if (!frameData->readbackDest) return;
+    {
+        std::lock_guard<std::mutex> lock(s_readbackMutex);
+        if (s_readbackFence) return;  // previous one still in flight: skip this frame's
+    }
+    gpu::DeviceScopeLock deviceLock;
+    SDL_GPUTexture* tex = rainfall::gpu::efbLookupTexture(frameData->readbackDest, frameData->readbackW,
+                                                          frameData->readbackH);
+    u16 tw = 0, th = 0;
+    rainfall::gpu::efbGetTextureSize(frameData->readbackDest, &tw, &th);
+    const Uint32 needed = (Uint32)tw * (Uint32)th * 4;
+    if (!tex || needed == 0) return;
+    if (!s_readbackBuffer || s_readbackBufferSize != needed) {
+        if (s_readbackBuffer) SDL_ReleaseGPUTransferBuffer(s_gpuDevice, s_readbackBuffer);
+        SDL_GPUTransferBufferCreateInfo tbci = {};
+        tbci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        tbci.size = needed;
+        s_readbackBuffer = SDL_CreateGPUTransferBuffer(s_gpuDevice, &tbci);
+        s_readbackBufferSize = s_readbackBuffer ? needed : 0;
+        if (!s_readbackBuffer) return;
+    }
+    SDL_GPUCommandBuffer* cmdBuf = SDL_AcquireGPUCommandBuffer(s_gpuDevice);
+    if (!cmdBuf) return;
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(cmdBuf);
+    if (!copyPass) {
+        SDL_SubmitGPUCommandBuffer(cmdBuf);
+        return;
+    }
+    SDL_GPUTextureRegion srcRegion = {};
+    srcRegion.texture = tex;
+    srcRegion.w = tw;
+    srcRegion.h = th;
+    srcRegion.d = 1;
+    SDL_GPUTextureTransferInfo dstInfo = {};
+    dstInfo.transfer_buffer = s_readbackBuffer;
+    dstInfo.pixels_per_row = tw;
+    dstInfo.rows_per_layer = th;
+    SDL_DownloadFromGPUTexture(copyPass, &srcRegion, &dstInfo);
+    SDL_EndGPUCopyPass(copyPass);
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmdBuf);
+    std::lock_guard<std::mutex> lock(s_readbackMutex);
+    s_readbackFence = fence;
+    s_readbackWidth = tw;
+    s_readbackHeight = th;
+}
+
+static void deliverEfbReadback() {
+    SDL_GPUFence* fence = nullptr;
+    Uint32 w = 0, h = 0;
+    {
+        std::lock_guard<std::mutex> lock(s_readbackMutex);
+        if (!s_readbackFence) return;
+        {
+            gpu::DeviceScopeLock deviceLock;
+            if (!SDL_QueryGPUFence(s_gpuDevice, s_readbackFence)) return;
+        }
+        fence = s_readbackFence;
+        w = s_readbackWidth;
+        h = s_readbackHeight;
+    }
+    std::vector<unsigned char> pixels;
+    {
+        gpu::DeviceScopeLock deviceLock;
+        void* mapped = s_readbackBuffer ? SDL_MapGPUTransferBuffer(s_gpuDevice, s_readbackBuffer, false) : nullptr;
+        if (mapped) {
+            const size_t byteCount = (size_t)w * h * 4;
+            pixels.assign((const unsigned char*)mapped, (const unsigned char*)mapped + byteCount);
+            SDL_UnmapGPUTransferBuffer(s_gpuDevice, s_readbackBuffer);
+            if (s_colorFormat == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
+                s_colorFormat == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB) {
+                for (size_t i = 0; i < byteCount; i += 4) std::swap(pixels[i], pixels[i + 2]);
+            }
+        }
+        SDL_ReleaseGPUFence(s_gpuDevice, fence);
+    }
+    {
+        std::lock_guard<std::mutex> lock(s_readbackMutex);
+        s_readbackFence = nullptr;
+    }
+    if (!pixels.empty()) rainfall::renderer::deliverEfbReadback(pixels.data(), (int)w, (int)h);
+}
+
 static void queueScreenshotDownload() {
     Uint32 w = s_offscreenWidth;
     Uint32 h = s_offscreenHeight;
@@ -1822,6 +1915,7 @@ static void processFrame(gpu::FrameData* frameData) {
     if (wantScreenshot) {
         rainfall::sdlgpu::queueScreenshotDownload();
     }
+    rainfall::sdlgpu::queueEfbReadback(frameData);
 
 }
 
@@ -2448,6 +2542,19 @@ void rendererShutdown() {
             s_screenshotBuffer = nullptr;
             s_screenshotBufferSize = 0;
         }
+        {
+            std::lock_guard<std::mutex> readbackLock(s_readbackMutex);
+            if (s_readbackFence) {
+                SDL_WaitForGPUFences(s_gpuDevice, true, &s_readbackFence, 1);
+                SDL_ReleaseGPUFence(s_gpuDevice, s_readbackFence);
+                s_readbackFence = nullptr;
+            }
+            if (s_readbackBuffer) {
+                SDL_ReleaseGPUTransferBuffer(s_gpuDevice, s_readbackBuffer);
+                s_readbackBuffer = nullptr;
+                s_readbackBufferSize = 0;
+            }
+        }
         s_screenshotRequested = false;
         s_screenshotPending = false;
         s_screenshotCallback = nullptr;
@@ -2498,6 +2605,7 @@ bool rendererBeginFrame() {
     if (!s_initialized || !s_gpuDevice) return false;
 
     rainfall::sdlgpu::resolvePendingDepthDownload();
+    rainfall::sdlgpu::deliverEfbReadback();
 
     SDL_GPUFence* screenshotFence = nullptr;
     {

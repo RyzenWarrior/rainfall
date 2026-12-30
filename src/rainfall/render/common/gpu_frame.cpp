@@ -295,6 +295,9 @@ void reset(gpu::FrameData* frame) {
     frame->clearColor[3] = 1.0f;
     frame->needsDepthReadback = 0;
     frame->peekZRequestCount = 0;
+    frame->readbackDest = nullptr;
+    frame->readbackW = 0;
+    frame->readbackH = 0;
     frame->imguiDrawData = nullptr;
     frame->mirrorMode = 0;
     frame->viBlack = 0;

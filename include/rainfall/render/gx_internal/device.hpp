@@ -76,7 +76,8 @@ public:
     void GXSetDispCopyGamma(GXGamma gamma);
     void GXCopyDisp(void* dest, GXBool clear);
     void GXCopyTex(void* dest, GXBool clear);
-    void EfbColorSnapshot(u8 kind);
+    void EfbColorSnapshot(u8 kind, bool force = false);
+    void RequestEfbReadback(const void* dest, u16 width, u16 height);
     void SetForceNoDepthWrite(bool enable);
     void GXClearBoundingBox();
     void GXReadBoundingBox(u16* left, u16* top, u16* right, u16* bottom);

@@ -209,6 +209,32 @@ bool rainfall::backend::GL::requestScreenshot(rainfall::ScreenshotCallback callb
 }
 
 namespace rainfall::gl {
+// EFB copy readback (rainfall::render::requestEfbCopyReadback), on the GL thread right after the
+// frame that made the copy. Synchronous: the copy is small (a second screen) and asked for at most
+// once a frame. EFB copy textures keep the game's row order (top row first), like the SDL backend.
+static GLuint s_readbackFbo = 0;
+static void serviceEfbReadback(const gpu::FrameData* frameData) {
+    if (!frameData->readbackDest) return;
+    u16 tw = 0, th = 0;
+    GLuint tex = rainfall::gl::efbTextureForReadback(frameData->readbackDest, frameData->readbackW,
+                                                     frameData->readbackH, &tw, &th);
+    if (!tex || tw == 0 || th == 0) return;
+    if (!s_readbackFbo) glGenFramebuffers(1, &s_readbackFbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s_readbackFbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    std::vector<unsigned char> pixels((size_t)tw * th * 4);
+    if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, tw, th, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    } else {
+        pixels.clear();
+    }
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, s_offscreenFbo);
+    if (!pixels.empty()) rainfall::renderer::deliverEfbReadback(pixels.data(), tw, th);
+}
+
 static void serviceScreenshot() {
     ScreenshotCallback callback = nullptr;
     void* user = nullptr;
@@ -2425,6 +2451,7 @@ static void processFrame(gpu::FrameData* frameData) {
 #endif
     rainfall::gl::resolveOffscreen(needDepthResolve);
     rainfall::gl::serviceScreenshot();
+    rainfall::gl::serviceEfbReadback(frameData);
     rainfall::gl::peekZResolvePending();
     if (frameData->peekZRequestCount > 0) {
         readBackDepthToCPU(frameData);

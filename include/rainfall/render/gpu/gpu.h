@@ -415,6 +415,9 @@ struct FrameData {
     u8 _peekZPad[3];
     s16 peekZRequestX[kPeekzMax];
     s16 peekZRequestY[kPeekzMax];
+    const void* readbackDest;  // EFB copy to read back to the CPU after this frame (or null)
+    u16 readbackW;
+    u16 readbackH;
     void* imguiDrawData;
     u8 mirrorMode;
     u8 viBlack;

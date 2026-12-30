@@ -327,6 +327,22 @@ bool rainfall::renderer::processEvents() {
     return g_rfBackend->processEvents();
 }
 
+static std::mutex s_efbReadbackMutex;
+static rainfall::ScreenshotCallback s_efbReadbackCallback = nullptr;
+static void* s_efbReadbackUser = nullptr;
+
+void rainfall::renderer::setEfbReadbackCallback(rainfall::ScreenshotCallback callback, void* user) {
+    std::lock_guard<std::mutex> lock(s_efbReadbackMutex);
+    s_efbReadbackCallback = callback;
+    s_efbReadbackUser = user;
+}
+
+void rainfall::renderer::deliverEfbReadback(const unsigned char* rgba, int width, int height) {
+    std::lock_guard<std::mutex> lock(s_efbReadbackMutex);
+    if (s_efbReadbackCallback && rgba && width > 0 && height > 0)
+        s_efbReadbackCallback(rgba, width, height, s_efbReadbackUser);
+}
+
 bool rainfall::renderer::requestScreenshot(rainfall::ScreenshotCallback callback, void* user) {
     return g_rfBackend && callback && g_rfBackend->requestScreenshot(callback, user);
 }

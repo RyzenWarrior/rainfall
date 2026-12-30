@@ -78,6 +78,9 @@ int   getDepthFormat();
 int   getColorFormat();
 
 bool requestScreenshot(ScreenshotCallback callback, void* user);
+// EFB copy readback (rainfall::render::requestEfbCopyReadback). Backends call deliver.
+void setEfbReadbackCallback(ScreenshotCallback callback, void* user);
+void deliverEfbReadback(const unsigned char* rgba, int width, int height);
 
 int getRenderWidth();
 int getRenderHeight();

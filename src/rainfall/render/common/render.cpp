@@ -50,6 +50,22 @@ void restoreEfbColor() {
     rainfall::gx::getDevice().EfbColorSnapshot(efb::kCopyKindRestoreColor);
 }
 
+void saveEfbColorAlways() {
+    rainfall::gx::getDevice().EfbColorSnapshot(efb::kCopyKindSaveColor, true);
+}
+
+void restoreEfbColorAlways() {
+    rainfall::gx::getDevice().EfbColorSnapshot(efb::kCopyKindRestoreColor, true);
+}
+
+void setEfbReadbackCallback(EfbReadbackCallback callback, void* user) {
+    rainfall::renderer::setEfbReadbackCallback(callback, user);
+}
+
+void requestEfbCopyReadback(const void* dest, unsigned short width, unsigned short height) {
+    rainfall::gx::getDevice().RequestEfbReadback(dest, width, height);
+}
+
 void setForceNoDepthWrite(bool val) {
     rainfall::gx::getDevice().SetForceNoDepthWrite(val);
 }
