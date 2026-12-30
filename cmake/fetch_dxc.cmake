@@ -4,7 +4,10 @@ set(RAINFALL_DXC_VERSION "2026_02_20")
 if(WIN32)
     set(RAINFALL_DXC_ASSET "dxc_${RAINFALL_DXC_VERSION}.zip")
     set(RAINFALL_DXC_ASSET_SHA256 "a1e89031421cf3c1fca6627766ab3020ca4f962ac7e2caa7fab2b33a8436151e")
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+# Microsoft only publishes x86_64 Linux builds; on other 64-bit Linux CPUs (aarch64: AYN Thor,
+# Raspberry Pi) SDL_shadercross builds its vendored DXC from source instead.
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8
+       AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     set(RAINFALL_DXC_ASSET "linux_dxc_${RAINFALL_DXC_VERSION}.x86_64.tar.gz")
     set(RAINFALL_DXC_ASSET_SHA256 "a1d3e3b5e1c5685b3eb27d5e8890e41d87df45def05112a2d6f1a63a931f7d60")
 else()
